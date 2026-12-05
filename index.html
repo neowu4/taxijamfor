@@ -133,12 +133,13 @@
 // ---------- Settings ----------
 // Bolt: fitted to Bolt's own published estimates for 60 Stockholm routes
 // (bolt.eu/sv-se/cities/stockholm/route/…, Dec 2026): ~94.7 kr + 10.13 kr/km, time barely counts.
-// Uber: rough guess from its last published card (2020); calibrate with real prices.
+// Uber: fitted to 11 UberX quotes (full price, no promo) from m.uber.com, Sat 5 Dec 2026 ~23:30,
+// so it may include some late-night surge; short trips hit a ~140 kr minimum.
 const DEFAULTS = {
-  version: 2,
+  version: 3,
   trafficFactor: 1.25,
   services: {
-    uber: { name: 'Uber', product: 'UberX', base: 40, perKm: 7.5, perMin: 5.5, min: 99 },
+    uber: { name: 'Uber', product: 'UberX', base: 29.8, perKm: 5.05, perMin: 8.77, min: 140 },
     bolt: { name: 'Bolt', product: 'Bolt', base: 94.7, perKm: 10.13, perMin: 0.04, min: 95 },
   },
 };
