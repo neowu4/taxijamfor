@@ -111,7 +111,7 @@
 <dialog id="settings">
   <form method="dialog" id="settingsForm">
     <h2>Taxor</h2>
-    <p class="cal">Grundtaxor (kr). Appen räknar startavgift + km + minuter, minst minimipriset, gånger kalibreringen.</p>
+    <p class="cal">Grundtaxor (kr). Appen räknar startavgift + km + minuter, minst minimipriset. När du skriver in riktiga priser lär sig appen den verkliga taxan och använder den i stället.</p>
     <div id="tariffFields"></div>
     <h3>Trafik</h3>
     <div class="grid">
@@ -154,13 +154,38 @@ state.calibration ||= { uber: [], bolt: [] };
 state.recent ||= [];
 const save = () => localStorage.setItem(LS_KEY, JSON.stringify(state));
 
-// Calibration factor = median of actual/estimated ratios from the last 8 trips.
-function calFactor(id) {
-  const r = (state.calibration[id] || []).map(c => c.ratio).sort((a, b) => a - b);
-  if (!r.length) return 1;
-  const m = Math.floor(r.length / 2);
-  return r.length % 2 ? r[m] : (r[m - 1] + r[m]) / 2;
+// Learned tariff: ridge regression of real prices on [1, km, min], pulled toward
+// the configured tariff so a single trip doesn't swing everything. Long trips
+// mostly correct the per-km rate, short ones the start fee.
+const RIDGE = [1, 5, 20];
+function learnedTariff(id) {
+  const t = state.services[id];
+  const pts = (state.calibration[id] || []).filter(c => c.km != null);
+  if (!pts.length) return null;
+  const w0 = [t.base, t.perKm, t.perMin];
+  const A = [[RIDGE[0], 0, 0], [0, RIDGE[1], 0], [0, 0, RIDGE[2]]];
+  const b = w0.map((w, i) => RIDGE[i] * w);
+  for (const c of pts) {
+    const x = [1, c.km, c.min];
+    for (let i = 0; i < 3; i++) { b[i] += x[i] * c.actual; for (let j = 0; j < 3; j++) A[i][j] += x[i] * x[j]; }
+  }
+  const w = solve3(A, b);
+  if (!w || w.some(v => !isFinite(v))) return null;
+  // Keep each rate non-negative; a minimum fare below the cheapest real trip is lowered.
+  const lowest = Math.min(...pts.map(c => c.actual));
+  return { ...t, base: Math.max(0, w[0]), perKm: Math.max(0, w[1]), perMin: Math.max(0, w[2]), min: Math.min(t.min, lowest), n: pts.length };
 }
+function solve3(A, b) {
+  const M = A.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < 3; c++) {
+    let p = c; for (let r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    if (Math.abs(M[p][c]) < 1e-9) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < 3; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k < 4; k++) M[r][k] -= f * M[c][k]; }
+  }
+  return M.map((r, i) => r[3] / r[i]);
+}
+function effectiveTariff(id) { return learnedTariff(id) || state.services[id]; }
 
 function rawEstimate(t, km, min) {
   return Math.max(t.min, t.base + t.perKm * km + t.perMin * min);
@@ -361,10 +386,9 @@ async function run() {
 
 function render(a, b) {
   const list = Object.entries(state.services).map(([id, t]) => {
-    const raw = rawEstimate(t, last.km, last.min);
-    last.est[id] = raw;
-    const f = calFactor(id);
-    return { id, t, raw, price: raw * f, f, n: state.calibration[id]?.length || 0 };
+    const eff = effectiveTariff(id);
+    const price = rawEstimate(eff, last.km, last.min);
+    return { id, t, price, n: eff.n || 0 };
   }).sort((x, y) => x.price - y.price);
   const cheapest = list[0];
   const diff = list.length > 1 ? list[1].price - cheapest.price : 0;
@@ -395,7 +419,7 @@ function render(a, b) {
     el.querySelector('.svc-name').innerHTML = '';
     el.querySelector('.svc-name').append(s.t.product);
     if (best) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = `${fmtKr(diff)} billigare`; el.querySelector('.svc-name').append(bd); }
-    el.querySelector('.svc-sub').textContent = s.n ? `Kalibrerad på ${s.n} resa${s.n > 1 ? 'or' : ''} (×${s.f.toFixed(2).replace('.', ',')})` : 'Ej kalibrerad';
+    el.querySelector('.svc-sub').textContent = s.n ? `Inlärd från ${s.n} resa${s.n > 1 ? 'or' : ''}` : 'Ej kalibrerad – skriv in riktigt pris';
     el.querySelector('.price').innerHTML = `${fmtKr(s.price)}<small>${Math.round(lo)}–${Math.round(hi)} kr</small>`;
 
     const link = el.querySelector('.open');
@@ -407,9 +431,10 @@ function render(a, b) {
     const calibrate = () => {
       const v = parseFloat(inp.value);
       if (!(v > 0)) return toast('Skriv in priset du såg i appen');
-      const ratio = v / s.raw;
-      if (ratio < 0.3 || ratio > 4) return toast('Priset verkar orimligt, inte sparat');
-      state.calibration[s.id] = [...(state.calibration[s.id] || []), { ratio, at: Date.now() }].slice(-8);
+      const ratio = v / s.price;
+      if (ratio < 0.25 || ratio > 5) return toast('Priset verkar orimligt, inte sparat');
+      const pts = (state.calibration[s.id] || []).filter(c => c.km != null);
+      state.calibration[s.id] = [...pts, { km: last.km, min: last.min, actual: v, at: Date.now() }].slice(-15);
       save(); toast(`${s.t.name} kalibrerad`); render(a, b);
     };
     el.querySelector('.actual button').addEventListener('click', calibrate);
@@ -431,8 +456,8 @@ $('settingsBtn').addEventListener('click', () => {
       l.appendChild(i); g.appendChild(l);
     }
     const c = document.createElement('p'); c.className = 'cal';
-    const n = state.calibration[id]?.length || 0;
-    c.innerHTML = n ? `Kalibrering: ×${calFactor(id).toFixed(2).replace('.', ',')} från ${n} resa${n > 1 ? 'or' : ''}. <button type="button" class="icon-btn" data-clear="${id}">Rensa</button>` : 'Ingen kalibrering än.';
+        const L = learnedTariff(id), kr = v => v.toFixed(2).replace('.', ',');
+    c.innerHTML = L ? `Inlärt från ${L.n} resa${L.n > 1 ? 'or' : ''}: start ${kr(L.base)}, ${kr(L.perKm)}/km, ${kr(L.perMin)}/min. <button type="button" class="icon-btn" data-clear="${id}">Rensa</button>` : 'Ingen kalibrering än.';
     box.appendChild(g); box.appendChild(c);
   }
   box.querySelectorAll('[data-clear]').forEach(btn => btn.addEventListener('click', () => {
