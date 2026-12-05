@@ -77,6 +77,13 @@
   .dlg-actions .primary { background: var(--accent); color: #0b1a33; font-weight: 600; }
   .cal { font-size: 13px; color: var(--muted); }
   .hidden { display: none !important; }
+  .when { display: flex; align-items: center; gap: 8px; margin-top: 10px; margin-left: 20px; font-size: 14px; color: var(--muted); }
+  .when input { background: #12141a; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; color: var(--text); font-size: 14px; color-scheme: dark; }
+  .when button { background: #2a2e38; border: none; border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 10px; }
+  .chip { font-size: 12px; border-radius: 999px; padding: 3px 9px; background: #262a33; color: var(--muted); }
+  .chip.up { background: #3a2a14; color: #f5b94a; } .chip.down { background: #133024; color: #6fdca5; }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -97,12 +104,18 @@
       <span class="dot to"></span>
       <input id="to" placeholder="Till" autocomplete="off" enterkeyhint="search">
     </div>
+    <div class="when">
+      <span>När:</span>
+      <input type="datetime-local" id="when" aria-label="Avresetid">
+      <button type="button" id="nowBtn">Nu</button>
+    </div>
   </section>
 
   <section class="card hidden" id="results">
     <p class="route-info" id="routeInfo"></p>
+    <div class="chips" id="chips"></div>
     <div id="services"></div>
-    <p class="note">Priserna är uppskattningar från avstånd, tid och taxorna under "Taxor". Surge och kampanjer syns inte. Öppna appen för exakt pris, och skriv sedan in det riktiga priset för att kalibrera.</p>
+    <p class="note">Uppskattning: taxa (start + km + minuter) × förväntad efterfrågan för tid, dag och plats × väder, plus ev. trängselskatt. Verklig surge och kampanjer kan avvika. Öppna appen för exakt pris och skriv in det för att kalibrera.</p>
   </section>
 
   <p class="note" id="hint">Välj start och mål för att jämföra.</p>
@@ -113,10 +126,13 @@
     <h2>Taxor</h2>
     <p class="cal">Grundtaxor (kr). Appen räknar startavgift + km + minuter, minst minimipriset. När du skriver in riktiga priser lär sig appen den verkliga taxan och använder den i stället.</p>
     <div id="tariffFields"></div>
-    <h3>Trafik</h3>
+    <h3>Trafik och efterfrågan</h3>
     <div class="grid">
-      <label>Tidsfaktor (1,0 = fritt fram)<input name="trafficFactor" type="number" step="0.05" min="1" max="3"></label>
+      <label>Tidsfaktor vanlig tid (1,0 = fritt fram)<input name="trafficFactor" type="number" step="0.05" min="1" max="3"></label>
     </div>
+    <label class="check"><input type="checkbox" name="useDemand"> Räkna med efterfrågan (tid, dag, plats)</label>
+    <label class="check"><input type="checkbox" name="useWeather"> Räkna med väder (regn/snö)</label>
+    <label class="check"><input type="checkbox" name="useToll"> Räkna med trängselskatt</label>
     <div class="dlg-actions">
       <button type="button" id="resetBtn">Återställ</button>
       <button value="cancel">Avbryt</button>
@@ -133,13 +149,15 @@
 // ---------- Settings ----------
 // Bolt: fitted to Bolt's own published estimates for 60 Stockholm routes
 // (bolt.eu/sv-se/cities/stockholm/route/…, Dec 2026): ~94.7 kr + 10.13 kr/km, time barely counts.
-// Uber: fitted to 11 UberX quotes (full price, no promo) from m.uber.com, Sat 5 Dec 2026 ~23:30,
-// so it may include some late-night surge; short trips hit a ~140 kr minimum.
+// Uber: fitted to 11 UberX quotes (full price, no promo) from m.uber.com, Sat 5 Dec 2026 ~23:30.
+// Trips starting in the inner city were ~25 % dearer than the rest (rms error 15 % -> 5 % once
+// modelled), so the tariff below is de-surged with the weekend-night profile in demandContext().
 const DEFAULTS = {
-  version: 3,
+  version: 4,
+  useDemand: true, useWeather: true, useToll: true,
   trafficFactor: 1.25,
   services: {
-    uber: { name: 'Uber', product: 'UberX', base: 29.8, perKm: 5.05, perMin: 8.77, min: 140 },
+    uber: { name: 'Uber', product: 'UberX', base: 16.2, perKm: 1.55, perMin: 8.34, min: 105 },
     bolt: { name: 'Bolt', product: 'Bolt', base: 94.7, perKm: 10.13, perMin: 0.04, min: 95 },
   },
 };
@@ -150,7 +168,11 @@ function loadState() {
     const s = JSON.parse(localStorage.getItem(LS_KEY));
     if (s && s.services) {
       // New default tariffs replace old ones; calibration trips are kept.
-      if ((s.version || 1) < DEFAULTS.version) { s.services = structuredClone(DEFAULTS.services); s.version = DEFAULTS.version; }
+      if ((s.version || 1) < DEFAULTS.version) {
+        s.services = structuredClone(DEFAULTS.services);
+        for (const k of ['useDemand', 'useWeather', 'useToll']) s[k] ??= DEFAULTS[k];
+        s.version = DEFAULTS.version;
+      }
       return s;
     }
   } catch {}
@@ -173,13 +195,13 @@ function learnedTariff(id) {
   const A = [[RIDGE[0], 0, 0], [0, RIDGE[1], 0], [0, 0, RIDGE[2]]];
   const b = w0.map((w, i) => RIDGE[i] * w);
   for (const c of pts) {
-    const x = [1, c.km, c.min];
-    for (let i = 0; i < 3; i++) { b[i] += x[i] * c.actual; for (let j = 0; j < 3; j++) A[i][j] += x[i] * x[j]; }
+    const x = [1, c.km, c.min], y = baseOf(c);
+    for (let i = 0; i < 3; i++) { b[i] += x[i] * y; for (let j = 0; j < 3; j++) A[i][j] += x[i] * x[j]; }
   }
   const w = solve3(A, b);
   if (!w || w.some(v => !isFinite(v))) return null;
   // Keep each rate non-negative; a minimum fare below the cheapest real trip is lowered.
-  const lowest = Math.min(...pts.map(c => c.actual));
+  const lowest = Math.min(...pts.map(baseOf));
   return { ...t, base: Math.max(0, w[0]), perKm: Math.max(0, w[1]), perMin: Math.max(0, w[2]), min: Math.min(t.min, lowest), n: pts.length };
 }
 function solve3(A, b) {
@@ -193,6 +215,92 @@ function solve3(A, b) {
   return M.map((r, i) => r[3] / r[i]);
 }
 function effectiveTariff(id) { return learnedTariff(id) || state.services[id]; }
+// A calibration trip's price with demand, weather and toll taken out.
+function baseOf(c) { return Math.max(1, (c.actual - (c.toll || 0)) / (c.mult || 1)); }
+
+// Per-period correction learned from calibration: if your real prices in, say,
+// weekend nights keep coming out higher than the model, that period gets a factor.
+function periodFactor(id, period) {
+  const L = effectiveTariff(id);
+  const r = (state.calibration[id] || []).filter(c => c.km != null && c.period === period)
+    .map(c => baseOf(c) / rawEstimate(L, c.km, c.min)).sort((x, y) => x - y);
+  if (r.length < 2) return 1;
+  const m = Math.floor(r.length / 2);
+  return r.length % 2 ? r[m] : (r[m - 1] + r[m]) / 2;
+}
+
+// ---------- Demand, traffic, weather, tolls ----------
+// Both companies say prices rise with demand (time of day, day of week, events,
+// pickup area) and use real-time traffic for the time part. We model expected
+// demand with a Stockholm profile; real surge on the day can still differ.
+const INNER = [[59.352,18.045],[59.352,18.08],[59.350,18.11],[59.335,18.115],[59.318,18.11],[59.305,18.09],
+  [59.306,18.04],[59.313,18.02],[59.326,17.995],[59.338,18.005],[59.345,18.02]];
+function inInner(p) {
+  let inside = false;
+  for (let i = 0, j = INNER.length - 1; i < INNER.length; j = i++) {
+    const [yi, xi] = INNER[i], [yj, xj] = INNER[j];
+    if ((yi > p.lat) !== (yj > p.lat) && p.lon < (xj - xi) * (p.lat - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function demandContext(d, a, b) {
+  const day = d.getDay(), h = d.getHours() + d.getMinutes() / 60, wk = day >= 1 && day <= 5;
+  const aIn = inInner(a), bIn = inInner(b);
+  let period = 'normal', mult = 1, label = 'Normal efterfrågan', traffic = 1, uberInner = 1;
+  const nightOf = (dd, from) => (day === dd && h >= from) || (day === (dd + 1) % 7 && h < 3.5);
+  if (d.getMonth() === 11 && d.getDate() === 31 && h >= 22 || d.getMonth() === 0 && d.getDate() === 1 && h < 4) {
+    period = 'nyar'; mult = 2.0; label = 'Nyårsnatt';
+  } else if (nightOf(5, 22) || nightOf(6, 22)) {
+    // Uber's own quotes showed +25 % for inner-city pickups on top of the weekend-night level.
+    period = 'helgnatt'; mult = 1.1; uberInner = aIn ? 1.25 : 1; label = 'Helgnatt';
+  } else if (nightOf(4, 22)) {
+    period = 'kvall'; mult = 1.05; label = 'Torsdagskväll';
+  } else if (wk && (h >= 7 && h < 9 || h >= 16 && h < 18.5)) {
+    period = 'rusning'; mult = 1.15; label = 'Rusningstid'; traffic = 1.16;
+  } else if (wk && h >= 10 && h < 15) {
+    period = 'lugnt'; mult = 0.95; label = 'Lugn tid';
+  } else if (day === 0 && h >= 15 && h < 21) {
+    period = 'sondag'; mult = 1.05; label = 'Söndag eftermiddag';
+  } else if (h < 6 || h >= 23) {
+    period = 'natt'; traffic = 0.88; label = 'Natt';
+  }
+  if (!state.useDemand) { mult = 1; uberInner = 1; }
+  return { period, mult, label, traffic, aIn, bIn, uberInner };
+}
+
+// Stockholm congestion tax, inner-city cordon, weekdays 06:00–18:29, not July.
+// Simplified high-season rates; charged when the trip crosses the cordon.
+function tollFor(d, ctx) {
+  if (!state.useToll || ctx.aIn === ctx.bIn) return 0;
+  const day = d.getDay(), h = d.getHours() + d.getMinutes() / 60;
+  if (day === 0 || day === 6 || d.getMonth() === 6 || h < 6 || h >= 18.5) return 0;
+  if (h >= 7.5 && h < 8.5 || h >= 16 && h < 17.5) return 45;
+  if (h >= 7 && h < 9 || h >= 15.5 && h < 18) return 30;
+  return 15;
+}
+
+const weatherCache = new Map();
+async function weatherAt(p, d) {
+  if (!state.useWeather) return { mult: 1, label: '' };
+  const hoursAhead = (d - Date.now()) / 3600e3;
+  if (hoursAhead < -1 || hoursAhead > 150) return { mult: 1, label: '' };
+  const key = `${p.lat.toFixed(2)},${p.lon.toFixed(2)}`;
+  try {
+    let j = weatherCache.get(key);
+    if (!j || Date.now() - j.at > 30 * 60e3) {
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&hourly=precipitation,snowfall,temperature_2m&forecast_days=7&timezone=auto`);
+      j = { at: Date.now(), data: await r.json() }; weatherCache.set(key, j);
+    }
+    const H = j.data.hourly, iso = new Date(d.getTime() - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 13);
+    const i = H.time.findIndex(t => t.startsWith(iso));
+    if (i < 0) return { mult: 1, label: '' };
+    if (H.snowfall[i] > 0.1) return { mult: 1.15, label: 'Snöfall' };
+    if (H.precipitation[i] > 0.3) return { mult: 1.1, label: 'Regn' };
+    if (H.temperature_2m[i] < -10) return { mult: 1.05, label: 'Sträng kyla' };
+  } catch {}
+  return { mult: 1, label: '' };
+}
 
 function rawEstimate(t, km, min) {
   return Math.max(t.min, t.base + t.perKm * km + t.perMin * min);
@@ -376,13 +484,17 @@ async function run() {
   $('routeInfo').textContent = 'Räknar rutt…';
   $('services').innerHTML = '';
   try {
-    const r = await route(a, b);
+    const when = whenDate();
+    const [r, wx] = await Promise.all([route(a, b), weatherAt(a, when)]);
     if (my !== runSeq) return;
     if (!a.gps) remember({ title: a.title, sub: a.sub, lat: a.lat, lon: a.lon });
     remember({ title: b.title, sub: b.sub, lat: b.lat, lon: b.lon });
-    const min = r.min * state.trafficFactor;
-    last = { km: r.km, min, est: {} };
-    $('routeInfo').textContent = `${r.km.toFixed(1).replace('.', ',')} km · ca ${Math.round(min)} min`;
+    const ctx = demandContext(when, a, b);
+    const min = r.min * state.trafficFactor * ctx.traffic;
+    const toll = tollFor(when, ctx);
+    last = { km: r.km, min, ctx, wx, toll, mult: { uber: ctx.mult * ctx.uberInner * wx.mult, bolt: ctx.mult * wx.mult } };
+    $('routeInfo').textContent = `${r.km.toFixed(1).replace('.', ',')} km · ca ${Math.round(min)} min · ${fmtWhen(when)}`;
+    renderChips();
     render(a, b);
   } catch (e) {
     if (my !== runSeq) return;
@@ -391,11 +503,36 @@ async function run() {
   }
 }
 
+function whenDate() {
+  const v = $('when').value;
+  const d = v ? new Date(v) : new Date();
+  return isNaN(d) ? new Date() : d;
+}
+function fmtWhen(d) {
+  const now = !$('when').value;
+  const t = d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+  return now ? `nu ${t}` : d.toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + t;
+}
+function renderChips() {
+  const box = $('chips'); box.innerHTML = '';
+  const add = (text, cls = '') => { const c = document.createElement('span'); c.className = 'chip ' + cls; c.textContent = text; box.appendChild(c); };
+  const { ctx, wx, toll } = last;
+  const pct = m => (m >= 1 ? '+' : '−') + Math.round(Math.abs(m - 1) * 100) + ' %';
+  if (state.useDemand) add(ctx.mult === 1 ? ctx.label : `${ctx.label} ${pct(ctx.mult)}`, ctx.mult > 1 ? 'up' : ctx.mult < 1 ? 'down' : '');
+  if (ctx.uberInner > 1) add(`Uber från innerstan ${pct(ctx.uberInner)}`, 'up');
+  if (ctx.traffic > 1) add('Mer trafik', 'up');
+  if (wx.mult > 1) add(`${wx.label} ${pct(wx.mult)}`, 'up');
+  if (toll) add(`Trängselskatt ~${toll} kr`, 'up');
+}
+$('when').addEventListener('change', () => run());
+$('nowBtn').addEventListener('click', () => { $('when').value = ''; run(); });
+
 function render(a, b) {
   const list = Object.entries(state.services).map(([id, t]) => {
     const eff = effectiveTariff(id);
-    const price = rawEstimate(eff, last.km, last.min);
-    return { id, t, price, n: eff.n || 0 };
+    const pf = periodFactor(id, last.ctx.period);
+    const price = rawEstimate(eff, last.km, last.min) * (last.mult[id] ?? 1) * pf + last.toll;
+    return { id, t, price, pf, n: eff.n || 0 };
   }).sort((x, y) => x.price - y.price);
   const cheapest = list[0];
   const diff = list.length > 1 ? list[1].price - cheapest.price : 0;
@@ -426,7 +563,8 @@ function render(a, b) {
     el.querySelector('.svc-name').innerHTML = '';
     el.querySelector('.svc-name').append(s.t.product);
     if (best) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = `${fmtKr(diff)} billigare`; el.querySelector('.svc-name').append(bd); }
-    el.querySelector('.svc-sub').textContent = s.n ? `Inlärd från ${s.n} resa${s.n > 1 ? 'or' : ''}` : 'Ej kalibrerad – skriv in riktigt pris';
+    el.querySelector('.svc-sub').textContent = (s.n ? `Inlärd från ${s.n} resa${s.n > 1 ? 'or' : ''}` : 'Ej kalibrerad – skriv in riktigt pris')
+      + (Math.abs(s.pf - 1) >= 0.03 ? ` · ×${s.pf.toFixed(2).replace('.', ',')} den här tiden` : '');
     el.querySelector('.price').innerHTML = `${fmtKr(s.price)}<small>${Math.round(lo)}–${Math.round(hi)} kr</small>`;
 
     const link = el.querySelector('.open');
@@ -441,7 +579,7 @@ function render(a, b) {
       const ratio = v / s.price;
       if (ratio < 0.25 || ratio > 5) return toast('Priset verkar orimligt, inte sparat');
       const pts = (state.calibration[s.id] || []).filter(c => c.km != null);
-      state.calibration[s.id] = [...pts, { km: last.km, min: last.min, actual: v, at: Date.now() }].slice(-15);
+      state.calibration[s.id] = [...pts, { km: last.km, min: last.min, actual: v, mult: last.mult[s.id] ?? 1, toll: last.toll, period: last.ctx.period, at: Date.now() }].slice(-20);
       save(); toast(`${s.t.name} kalibrerad`); render(a, b);
     };
     el.querySelector('.actual button').addEventListener('click', calibrate);
@@ -470,7 +608,11 @@ $('settingsBtn').addEventListener('click', () => {
   box.querySelectorAll('[data-clear]').forEach(btn => btn.addEventListener('click', () => {
     state.calibration[btn.dataset.clear] = []; save(); btn.parentElement.textContent = 'Kalibrering rensad.';
   }));
-  $('settingsForm').trafficFactor.value = state.trafficFactor;
+  const sf = $('settingsForm');
+  sf.trafficFactor.value = state.trafficFactor;
+  sf.useDemand.checked = state.useDemand !== false;
+  sf.useWeather.checked = state.useWeather !== false;
+  sf.useToll.checked = state.useToll !== false;
   $('settings').showModal();
 });
 $('settings').addEventListener('close', () => {
@@ -479,6 +621,7 @@ $('settings').addEventListener('close', () => {
   for (const [id, t] of Object.entries(state.services))
     for (const [k] of FIELDS) { const v = parseFloat(f.elements[`${id}.${k}`].value); if (v >= 0) t[k] = v; }
   const tf = parseFloat(f.trafficFactor.value); if (tf >= 1) state.trafficFactor = tf;
+  state.useDemand = f.useDemand.checked; state.useWeather = f.useWeather.checked; state.useToll = f.useToll.checked;
   save(); toast('Sparat'); run();
 });
 $('resetBtn').addEventListener('click', () => {
