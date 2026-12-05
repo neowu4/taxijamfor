@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Taxijämför</title>
+<meta name="theme-color" content="#111318">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Taxijämför">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #111318; --card: #1b1e25; --line: #2a2e38; --text: #f2f3f5; --muted: #9aa0ab;
+    --uber: #ffffff; --bolt: #34d186; --accent: #6aa8ff; --warn: #f5b94a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 32px); }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.02em; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .icon-btn { background: none; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-bottom: 14px; }
+  .field { position: relative; display: flex; align-items: center; gap: 10px; }
+  .field + .field { margin-top: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .dot.from { background: var(--accent); } .dot.to { background: var(--warn); border-radius: 2px; }
+  .field input { flex: 1; min-width: 0; background: #12141a; border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px; color: var(--text); font-size: 16px; }
+  .field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .gps { background: none; border: none; color: var(--accent); padding: 4px 6px; font-size: 14px; flex: none; }
+  .suggest { position: absolute; left: 20px; right: 0; top: 100%; z-index: 10; background: #20232b; border: 1px solid var(--line);
+    border-radius: 10px; margin-top: 4px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .suggest button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .suggest button:last-child { border-bottom: none; }
+  .suggest button:hover, .suggest button:focus { background: #2a2e38; }
+  .suggest small { display: block; color: var(--muted); }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .swap { margin-left: 20px; margin-top: 8px; background: none; border: none; color: var(--muted); font-size: 14px; padding: 0; }
+  .route-info { color: var(--muted); font-size: 14px; margin: 0 0 10px; min-height: 20px; }
+  .service { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: #15171d; }
+  .service + .service { margin-top: 10px; }
+  .service.best { border-color: var(--bolt); box-shadow: 0 0 0 1px var(--bolt) inset; }
+  .logo { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; flex: none; font-size: 14px; }
+  .logo.uber { background: #000; color: #fff; border: 1px solid #333; }
+  .logo.bolt { background: var(--bolt); color: #06301b; }
+  .svc-main { flex: 1; min-width: 0; }
+  .svc-name { font-weight: 600; }
+  .svc-sub { color: var(--muted); font-size: 13px; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; color: #06301b; background: var(--bolt); border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
+  .price { font-size: 22px; font-weight: 700; text-align: right; white-space: nowrap; }
+  .price small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .open { display: block; width: 100%; margin-top: 10px; padding: 13px; border-radius: 12px; border: none; font-weight: 600; font-size: 16px; text-align: center; text-decoration: none; }
+  .open.uber { background: #fff; color: #000; }
+  .open.bolt { background: var(--bolt); color: #06301b; }
+  .actual { display: flex; gap: 8px; margin-top: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+  .actual input { width: 90px; background: #12141a; border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; color: var(--text); font-size: 15px; }
+  .actual button { background: #2a2e38; border: none; border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+  .note { color: var(--muted); font-size: 12.5px; margin: 10px 2px 0; }
+  .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 20px); transform: translateX(-50%);
+    background: #2a2e38; padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+  .toast.show { opacity: 1; }
+  .err { color: #ff8a80; }
+  dialog { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 16px; width: min(480px, 94vw); padding: 16px; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  dialog h2 { font-size: 18px; margin: 0 0 4px; }
+  dialog h3 { font-size: 15px; margin: 16px 0 6px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+  .grid input { width: 100%; min-width: 0; background: #12141a; border: 1px solid var(--line); border-radius: 8px; padding: 8px; color: var(--text); font-size: 15px; }
+  .dlg-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .dlg-actions button { border: none; border-radius: 10px; padding: 9px 14px; background: #2a2e38; }
+  .dlg-actions .primary { background: var(--accent); color: #0b1a33; font-weight: 600; }
+  .cal { font-size: 13px; color: var(--muted); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Taxijämför</h1>
+    <button class="icon-btn" id="settingsBtn" aria-label="Inställningar">Taxor</button>
+  </header>
+
+  <section class="card">
+    <div class="field" id="fromField">
+      <span class="dot from"></span>
+      <input id="from" placeholder="Från" autocomplete="off" enterkeyhint="next">
+      <button class="gps" id="gpsBtn" title="Använd min position">Min plats</button>
+    </div>
+    <button class="swap" id="swapBtn">⇅ Byt plats</button>
+    <div class="field" id="toField">
+      <span class="dot to"></span>
+      <input id="to" placeholder="Till" autocomplete="off" enterkeyhint="search">
+    </div>
+  </section>
+
+  <section class="card hidden" id="results">
+    <p class="route-info" id="routeInfo"></p>
+    <div id="services"></div>
+    <p class="note">Priserna är uppskattningar från avstånd, tid och taxorna under "Taxor". Surge och kampanjer syns inte. Öppna appen för exakt pris, och skriv sedan in det riktiga priset för att kalibrera.</p>
+  </section>
+
+  <p class="note" id="hint">Välj start och mål för att jämföra.</p>
+</main>
+
+<dialog id="settings">
+  <form method="dialog" id="settingsForm">
+    <h2>Taxor</h2>
+    <p class="cal">Grundtaxor (kr). Appen räknar startavgift + km + minuter, minst minimipriset, gånger kalibreringen.</p>
+    <div id="tariffFields"></div>
+    <h3>Trafik</h3>
+    <div class="grid">
+      <label>Tidsfaktor (1,0 = fritt fram)<input name="trafficFactor" type="number" step="0.05" min="1" max="3"></label>
+    </div>
+    <div class="dlg-actions">
+      <button type="button" id="resetBtn">Återställ</button>
+      <button value="cancel">Avbryt</button>
+      <button value="save" class="primary">Spara</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+
+// ---------- Settings ----------
+// Default tariffs are rough guesses for Stockholm (Uber's last published card was 2020).
+// Calibration against real prices corrects them over time.
+const DEFAULTS = {
+  trafficFactor: 1.25,
+  services: {
+    uber: { name: 'Uber', product: 'UberX', base: 40, perKm: 7.5, perMin: 5.5, min: 99 },
+    bolt: { name: 'Bolt', product: 'Bolt', base: 35, perKm: 7.0, perMin: 4.8, min: 85 },
+  },
+};
+const LS_KEY = 'taxijamfor:v1';
+
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_KEY));
+    if (s && s.services) return s;
+  } catch {}
+  return { ...structuredClone(DEFAULTS), calibration: { uber: [], bolt: [] }, recent: [] };
+}
+let state = loadState();
+state.calibration ||= { uber: [], bolt: [] };
+state.recent ||= [];
+const save = () => localStorage.setItem(LS_KEY, JSON.stringify(state));
+
+// Calibration factor = median of actual/estimated ratios from the last 8 trips.
+function calFactor(id) {
+  const r = (state.calibration[id] || []).map(c => c.ratio).sort((a, b) => a - b);
+  if (!r.length) return 1;
+  const m = Math.floor(r.length / 2);
+  return r.length % 2 ? r[m] : (r[m - 1] + r[m]) / 2;
+}
+
+function rawEstimate(t, km, min) {
+  return Math.max(t.min, t.base + t.perKm * km + t.perMin * min);
+}
+
+// ---------- Helpers ----------
+const $ = id => document.getElementById(id);
+const fmtKr = n => Math.round(n).toLocaleString('sv-SE') + ' kr';
+let toastTimer;
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+const debounce = (fn, ms) => { let h; return (...a) => { clearTimeout(h); h = setTimeout(() => fn(...a), ms); }; };
+
+// ---------- Geocoding (Photon / OpenStreetMap) ----------
+let bias = { lat: 59.3293, lon: 18.0686 }; // Stockholm until we know better
+
+function labelOf(p) {
+  const pr = p.properties;
+  const street = pr.street ? `${pr.street}${pr.housenumber ? ' ' + pr.housenumber : ''}` : '';
+  const title = pr.name && pr.name !== street ? pr.name : (street || pr.name || 'Okänd plats');
+  const sub = [pr.name && street && pr.name !== street ? street : '', pr.city || pr.county, ].filter(Boolean).join(', ');
+  return { title, sub };
+}
+
+async function geocode(q) {
+  const u = new URL('https://photon.komoot.io/api/');
+  u.searchParams.set('q', q);
+  u.searchParams.set('limit', '6');
+  u.searchParams.set('lat', bias.lat);
+  u.searchParams.set('lon', bias.lon);
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('Sökningen misslyckades');
+  const j = await r.json();
+  const seen = new Set();
+  return j.features.map(f => {
+    const { title, sub } = labelOf(f);
+    return { title, sub, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+  }).filter(p => { const k = p.title + '|' + p.sub; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 5);
+}
+
+async function reverse(lat, lon) {
+  try {
+    const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&limit=1`);
+    const j = await r.json();
+    if (j.features?.length) return labelOf(j.features[0]);
+  } catch {}
+  return { title: 'Min plats', sub: '' };
+}
+
+// ---------- Routing (OSRM) ----------
+async function route(a, b) {
+  const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`);
+  if (!r.ok) throw new Error('Kunde inte räkna ut rutten');
+  const j = await r.json();
+  if (j.code !== 'Ok' || !j.routes.length) throw new Error('Ingen bilväg hittades');
+  return { km: j.routes[0].distance / 1000, min: j.routes[0].duration / 60 };
+}
+
+// ---------- Places / inputs ----------
+const places = { from: null, to: null };
+
+function setupField(key) {
+  const input = $(key), field = $(key + 'Field');
+  let box = null, items = [], seq = 0;
+  const close = () => { box?.remove(); box = null; };
+  const choose = it => {
+    places[key] = it; input.value = it.title; close();
+    if (key === 'from' && !places.to) $('to').focus();
+    else input.blur();
+    run();
+  };
+  const show = list => {
+    close(); items = list; if (!list.length) return;
+    box = document.createElement('div'); box.className = 'suggest';
+    list.forEach(it => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.innerHTML = `<span></span><small></small>`;
+      b.firstChild.textContent = it.title; b.lastChild.textContent = it.sub || '';
+      b.addEventListener('mousedown', e => e.preventDefault());
+      b.addEventListener('click', () => choose(it));
+      box.appendChild(b);
+    });
+    field.appendChild(box);
+  };
+  const search = debounce(async () => {
+    const q = input.value.trim(); const my = ++seq;
+    if (q.length < 2) { show(recentFor(key)); return; }
+    try { const res = await geocode(q); if (my === seq && document.activeElement === input) show(res); }
+    catch (e) { if (my === seq) toast(e.message); }
+  }, 250);
+  input.addEventListener('input', () => { places[key] = null; search(); });
+  input.addEventListener('focus', () => { input.select(); if (input.value.trim().length < 2) show(recentFor(key)); });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && items[0]) { e.preventDefault(); choose(items[0]); } });
+}
+
+function recentFor() { return state.recent.slice(0, 5); }
+function remember(p) {
+  state.recent = [p, ...state.recent.filter(r => r.title !== p.title)].slice(0, 8);
+  save();
+}
+
+$('gpsBtn').addEventListener('click', () => {
+  if (!navigator.geolocation) return toast('Platstjänster saknas');
+  $('from').value = 'Hämtar position…';
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const { latitude: lat, longitude: lon } = pos.coords;
+    bias = { lat, lon };
+    const l = await reverse(lat, lon);
+    places.from = { title: l.title, sub: l.sub, lat, lon, gps: true };
+    $('from').value = l.title;
+    if (!places.to) $('to').focus();
+    run();
+  }, err => {
+    $('from').value = '';
+    toast(err.code === 1 ? 'Du nekade platsåtkomst' : 'Kunde inte hitta din position');
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+});
+
+$('swapBtn').addEventListener('click', () => {
+  [places.from, places.to] = [places.to, places.from];
+  $('from').value = places.from?.title || '';
+  $('to').value = places.to?.title || '';
+  run();
+});
+
+// ---------- Deep links ----------
+function uberLink(a, b) {
+  const p = new URLSearchParams({ action: 'setPickup' });
+  if (a.gps) p.set('pickup', 'my_location');
+  else { p.set('pickup[latitude]', a.lat); p.set('pickup[longitude]', a.lon); p.set('pickup[formatted_address]', a.title); }
+  p.set('dropoff[latitude]', b.lat); p.set('dropoff[longitude]', b.lon);
+  p.set('dropoff[formatted_address]', b.title); p.set('dropoff[nickname]', b.title);
+  return 'https://m.uber.com/ul/?' + p.toString();
+}
+
+// Bolt has no documented deep link with coordinates. We try its app scheme with
+// coordinates, copy the destination to the clipboard as a fallback, and send the
+// user to the store if the app does not open.
+function boltLink(a, b) {
+  const p = new URLSearchParams({
+    pickup_lat: a.lat, pickup_lng: a.lon,
+    destination_lat: b.lat, destination_lng: b.lon,
+  });
+  return 'bolt://ride?' + p.toString();
+}
+function storeLink(id) {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (id === 'bolt') return ios ? 'https://apps.apple.com/app/id675033630' : 'https://play.google.com/store/apps/details?id=ee.mtakso.client';
+  return ios ? 'https://apps.apple.com/app/id368677368' : 'https://play.google.com/store/apps/details?id=com.ubercab';
+}
+
+async function openBolt(a, b) {
+  try { await navigator.clipboard.writeText(b.title); toast('Destinationen kopierad, klistra in i Bolt om den saknas'); } catch {}
+  const started = Date.now();
+  const timer = setTimeout(() => {
+    if (document.visibilityState === 'visible' && Date.now() - started < 2500) location.href = storeLink('bolt');
+  }, 1800);
+  document.addEventListener('visibilitychange', () => clearTimeout(timer), { once: true });
+  location.href = boltLink(a, b);
+}
+
+// ---------- Main ----------
+let last = null; // { km, min, est: {id: rawEstimate} }
+let runSeq = 0;
+
+async function run() {
+  const a = places.from, b = places.to;
+  if (!a || !b) return;
+  const my = ++runSeq;
+  $('hint').classList.add('hidden');
+  $('results').classList.remove('hidden');
+  $('routeInfo').textContent = 'Räknar rutt…';
+  $('services').innerHTML = '';
+  try {
+    const r = await route(a, b);
+    if (my !== runSeq) return;
+    if (!a.gps) remember({ title: a.title, sub: a.sub, lat: a.lat, lon: a.lon });
+    remember({ title: b.title, sub: b.sub, lat: b.lat, lon: b.lon });
+    const min = r.min * state.trafficFactor;
+    last = { km: r.km, min, est: {} };
+    $('routeInfo').textContent = `${r.km.toFixed(1).replace('.', ',')} km · ca ${Math.round(min)} min`;
+    render(a, b);
+  } catch (e) {
+    if (my !== runSeq) return;
+    $('routeInfo').innerHTML = `<span class="err"></span>`;
+    $('routeInfo').firstChild.textContent = e.message;
+  }
+}
+
+function render(a, b) {
+  const list = Object.entries(state.services).map(([id, t]) => {
+    const raw = rawEstimate(t, last.km, last.min);
+    last.est[id] = raw;
+    const f = calFactor(id);
+    return { id, t, raw, price: raw * f, f, n: state.calibration[id]?.length || 0 };
+  }).sort((x, y) => x.price - y.price);
+  const cheapest = list[0];
+  const diff = list.length > 1 ? list[1].price - cheapest.price : 0;
+
+  const wrap = $('services'); wrap.innerHTML = '';
+  for (const s of list) {
+    const best = s === cheapest && diff >= 5;
+    const lo = s.price * 0.9, hi = s.price * 1.15;
+    const el = document.createElement('div');
+    el.className = 'service' + (best ? ' best' : '');
+    el.innerHTML = `
+      <div style="flex:1;min-width:0">
+        <div class="row">
+          <div class="logo ${s.id}">${s.t.name}</div>
+          <div class="svc-main">
+            <div class="svc-name"></div>
+            <div class="svc-sub"></div>
+          </div>
+          <div class="price"></div>
+        </div>
+        <a class="open ${s.id}" href="#"></a>
+        <div class="actual">
+          <span>Riktigt pris:</span>
+          <input type="number" inputmode="numeric" placeholder="kr" min="1">
+          <button type="button">Kalibrera</button>
+        </div>
+      </div>`;
+    el.querySelector('.svc-name').innerHTML = '';
+    el.querySelector('.svc-name').append(s.t.product);
+    if (best) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = `${fmtKr(diff)} billigare`; el.querySelector('.svc-name').append(bd); }
+    el.querySelector('.svc-sub').textContent = s.n ? `Kalibrerad på ${s.n} resa${s.n > 1 ? 'or' : ''} (×${s.f.toFixed(2).replace('.', ',')})` : 'Ej kalibrerad';
+    el.querySelector('.price').innerHTML = `${fmtKr(s.price)}<small>${Math.round(lo)}–${Math.round(hi)} kr</small>`;
+
+    const link = el.querySelector('.open');
+    link.textContent = `Öppna i ${s.t.name}`;
+    if (s.id === 'uber') { link.href = uberLink(a, b); link.target = '_blank'; link.rel = 'noopener'; }
+    else link.addEventListener('click', e => { e.preventDefault(); openBolt(a, b); });
+
+    const inp = el.querySelector('.actual input');
+    const calibrate = () => {
+      const v = parseFloat(inp.value);
+      if (!(v > 0)) return toast('Skriv in priset du såg i appen');
+      const ratio = v / s.raw;
+      if (ratio < 0.3 || ratio > 4) return toast('Priset verkar orimligt, inte sparat');
+      state.calibration[s.id] = [...(state.calibration[s.id] || []), { ratio, at: Date.now() }].slice(-8);
+      save(); toast(`${s.t.name} kalibrerad`); render(a, b);
+    };
+    el.querySelector('.actual button').addEventListener('click', calibrate);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') calibrate(); });
+    wrap.appendChild(el);
+  }
+}
+
+// ---------- Settings dialog ----------
+const FIELDS = [['base', 'Startavgift'], ['perKm', 'Per km'], ['perMin', 'Per minut'], ['min', 'Minimipris']];
+$('settingsBtn').addEventListener('click', () => {
+  const box = $('tariffFields'); box.innerHTML = '';
+  for (const [id, t] of Object.entries(state.services)) {
+    const h = document.createElement('h3'); h.textContent = t.product === t.name ? t.name : `${t.name} (${t.product})`; box.appendChild(h);
+    const g = document.createElement('div'); g.className = 'grid';
+    for (const [k, label] of FIELDS) {
+      const l = document.createElement('label'); l.textContent = label;
+      const i = document.createElement('input'); i.type = 'number'; i.step = '0.01'; i.min = '0'; i.name = `${id}.${k}`; i.value = t[k];
+      l.appendChild(i); g.appendChild(l);
+    }
+    const c = document.createElement('p'); c.className = 'cal';
+    const n = state.calibration[id]?.length || 0;
+    c.innerHTML = n ? `Kalibrering: ×${calFactor(id).toFixed(2).replace('.', ',')} från ${n} resa${n > 1 ? 'or' : ''}. <button type="button" class="icon-btn" data-clear="${id}">Rensa</button>` : 'Ingen kalibrering än.';
+    box.appendChild(g); box.appendChild(c);
+  }
+  box.querySelectorAll('[data-clear]').forEach(btn => btn.addEventListener('click', () => {
+    state.calibration[btn.dataset.clear] = []; save(); btn.parentElement.textContent = 'Kalibrering rensad.';
+  }));
+  $('settingsForm').trafficFactor.value = state.trafficFactor;
+  $('settings').showModal();
+});
+$('settings').addEventListener('close', () => {
+  if ($('settings').returnValue !== 'save') return;
+  const f = $('settingsForm');
+  for (const [id, t] of Object.entries(state.services))
+    for (const [k] of FIELDS) { const v = parseFloat(f.elements[`${id}.${k}`].value); if (v >= 0) t[k] = v; }
+  const tf = parseFloat(f.trafficFactor.value); if (tf >= 1) state.trafficFactor = tf;
+  save(); toast('Sparat'); run();
+});
+$('resetBtn').addEventListener('click', () => {
+  state.services = structuredClone(DEFAULTS.services); state.trafficFactor = DEFAULTS.trafficFactor;
+  save(); $('settings').close(); toast('Standardtaxor återställda'); run();
+});
+
+setupField('from');
+setupField('to');
+
+// Bias search toward the user's area without asking for a precise fix.
+navigator.permissions?.query({ name: 'geolocation' }).then(p => {
+  if (p.state === 'granted') navigator.geolocation.getCurrentPosition(pos => { bias = { lat: pos.coords.latitude, lon: pos.coords.longitude }; }, () => {}, { maximumAge: 600000 });
+}).catch(() => {});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
