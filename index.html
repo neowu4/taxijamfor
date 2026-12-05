@@ -181,6 +181,8 @@ function loadState() {
 let state = loadState();
 state.calibration ||= { uber: [], bolt: [] };
 state.recent ||= [];
+state.discount ||= { uber: 0, bolt: 0 };   // your own promo, in %, applied to the shown price
+const discOf = id => Math.min(90, Math.max(0, state.discount[id] || 0)) / 100;
 const save = () => localStorage.setItem(LS_KEY, JSON.stringify(state));
 
 // Learned tariff: ridge regression of real prices on [1, km, min], pulled toward
@@ -216,7 +218,7 @@ function solve3(A, b) {
 }
 function effectiveTariff(id) { return learnedTariff(id) || state.services[id]; }
 // A calibration trip's price with demand, weather and toll taken out.
-function baseOf(c) { return Math.max(1, (c.actual - (c.toll || 0)) / (c.mult || 1)); }
+function baseOf(c) { return Math.max(1, (c.actual / (1 - (c.disc || 0)) - (c.toll || 0)) / (c.mult || 1)); }
 
 // Per-period correction learned from calibration: if your real prices in, say,
 // weekend nights keep coming out higher than the model, that period gets a factor.
@@ -564,8 +566,9 @@ function render(a, b) {
   const list = Object.entries(state.services).map(([id, t]) => {
     const eff = effectiveTariff(id);
     const pf = periodFactor(id, last.ctx.period);
-    const price = rawEstimate(eff, last.km, last.min) * (last.mult[id] ?? 1) * pf + last.toll;
-    return { id, t, price, pf, n: eff.n || 0 };
+    const full = rawEstimate(eff, last.km, last.min) * (last.mult[id] ?? 1) * pf + last.toll;
+    const disc = discOf(id);
+    return { id, t, price: full * (1 - disc), full, disc, pf, n: eff.n || 0 };
   }).sort((x, y) => x.price - y.price);
   const cheapest = list[0];
   const diff = list.length > 1 ? list[1].price - cheapest.price : 0;
@@ -597,7 +600,8 @@ function render(a, b) {
     el.querySelector('.svc-name').append(s.t.product);
     if (best) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = `${fmtKr(diff)} billigare`; el.querySelector('.svc-name').append(bd); }
     el.querySelector('.svc-sub').textContent = (s.n ? `Inlärd från ${s.n} resa${s.n > 1 ? 'or' : ''}` : 'Ej kalibrerad – skriv in riktigt pris')
-      + (Math.abs(s.pf - 1) >= 0.03 ? ` · ×${s.pf.toFixed(2).replace('.', ',')} den här tiden` : '');
+      + (Math.abs(s.pf - 1) >= 0.03 ? ` · ×${s.pf.toFixed(2).replace('.', ',')} den här tiden` : '')
+      + (s.disc ? ` · din rabatt ${Math.round(s.disc * 100)} % (fullpris ${fmtKr(s.full)})` : '');
     el.querySelector('.price').innerHTML = `${fmtKr(s.price)}<small>${Math.round(lo)}–${Math.round(hi)} kr</small>`;
 
     const link = el.querySelector('.open');
@@ -612,7 +616,7 @@ function render(a, b) {
       const ratio = v / s.price;
       if (ratio < 0.25 || ratio > 5) return toast('Priset verkar orimligt, inte sparat');
       const pts = (state.calibration[s.id] || []).filter(c => c.km != null);
-      state.calibration[s.id] = [...pts, { km: last.km, min: last.min, actual: v, mult: last.mult[s.id] ?? 1, toll: last.toll, period: last.ctx.period, at: Date.now() }].slice(-20);
+      state.calibration[s.id] = [...pts, { km: last.km, min: last.min, actual: v, mult: last.mult[s.id] ?? 1, toll: last.toll, disc: s.disc, period: last.ctx.period, at: Date.now() }].slice(-20);
       save(); toast(`${s.t.name} kalibrerad`); render(a, b);
     };
     el.querySelector('.actual button').addEventListener('click', calibrate);
@@ -623,6 +627,7 @@ function render(a, b) {
 
 // ---------- Settings dialog ----------
 const FIELDS = [['base', 'Startavgift'], ['perKm', 'Per km'], ['perMin', 'Per minut'], ['min', 'Minimipris']];
+// Discount lives outside the tariff so new default tariffs don't wipe it.
 $('settingsBtn').addEventListener('click', () => {
   const box = $('tariffFields'); box.innerHTML = '';
   for (const [id, t] of Object.entries(state.services)) {
@@ -633,6 +638,9 @@ $('settingsBtn').addEventListener('click', () => {
       const i = document.createElement('input'); i.type = 'number'; i.step = '0.01'; i.min = '0'; i.name = `${id}.${k}`; i.value = t[k];
       l.appendChild(i); g.appendChild(l);
     }
+    { const l = document.createElement('label'); l.textContent = 'Min rabatt/kampanj (%)';
+      const i = document.createElement('input'); i.type = 'number'; i.step = '1'; i.min = '0'; i.max = '90'; i.name = `${id}.discount`; i.value = state.discount[id] || 0;
+      l.appendChild(i); g.appendChild(l); }
     const c = document.createElement('p'); c.className = 'cal';
         const L = learnedTariff(id), kr = v => v.toFixed(2).replace('.', ',');
     c.innerHTML = L ? `Inlärt från ${L.n} resa${L.n > 1 ? 'or' : ''}: start ${kr(L.base)}, ${kr(L.perKm)}/km, ${kr(L.perMin)}/min. <button type="button" class="icon-btn" data-clear="${id}">Rensa</button>` : 'Ingen kalibrering än.';
@@ -653,6 +661,7 @@ $('settings').addEventListener('close', () => {
   const f = $('settingsForm');
   for (const [id, t] of Object.entries(state.services))
     for (const [k] of FIELDS) { const v = parseFloat(f.elements[`${id}.${k}`].value); if (v >= 0) t[k] = v; }
+  for (const id of Object.keys(state.services)) { const v = parseFloat(f.elements[`${id}.discount`].value); state.discount[id] = v >= 0 && v <= 90 ? v : 0; }
   const tf = parseFloat(f.trafficFactor.value); if (tf >= 1) state.trafficFactor = tf;
   state.useDemand = f.useDemand.checked; state.useWeather = f.useWeather.checked; state.useToll = f.useToll.checked;
   save(); toast('Sparat'); run();
