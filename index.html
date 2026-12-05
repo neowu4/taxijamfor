@@ -302,12 +302,18 @@ function uberLink(a, b) {
 // Bolt has no documented deep link with coordinates. We try its app scheme with
 // coordinates, copy the destination to the clipboard as a fallback, and send the
 // user to the store if the app does not open.
+// Format from community testing (github.com/byshako-dev/bolt-ios-deeplink):
+// taxify://action/bookaride?pickup=my_location&dropoff_latitude=…&dropoff_longitude=…&dropoff_title=…
+// Only pickup=my_location is known to work; custom pickup keys are a guess
+// that Bolt ignores if unsupported.
 function boltLink(a, b) {
-  const p = new URLSearchParams({
-    pickup_lat: a.lat, pickup_lng: a.lon,
-    destination_lat: b.lat, destination_lng: b.lon,
-  });
-  return 'bolt://ride?' + p.toString();
+  const p = new URLSearchParams();
+  if (a.gps) p.set('pickup', 'my_location');
+  else { p.set('pickup_latitude', a.lat); p.set('pickup_longitude', a.lon); p.set('pickup_title', a.title); }
+  p.set('dropoff_latitude', b.lat);
+  p.set('dropoff_longitude', b.lon);
+  p.set('dropoff_title', b.title);
+  return 'taxify://action/bookaride?' + p.toString().replace(/\+/g, '%20');
 }
 function storeLink(id) {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
