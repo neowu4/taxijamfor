@@ -1,5 +1,5 @@
 // App shell is cached; geocoding/routing always go to the network.
-const CACHE = 'taxijamfor-v3';
+const CACHE = 'taxijamfor-v4';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

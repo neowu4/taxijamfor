@@ -131,13 +131,15 @@
 'use strict';
 
 // ---------- Settings ----------
-// Default tariffs are rough guesses for Stockholm (Uber's last published card was 2020).
-// Calibration against real prices corrects them over time.
+// Bolt: fitted to Bolt's own published estimates for 60 Stockholm routes
+// (bolt.eu/sv-se/cities/stockholm/route/…, Dec 2026): ~94.7 kr + 10.13 kr/km, time barely counts.
+// Uber: rough guess from its last published card (2020); calibrate with real prices.
 const DEFAULTS = {
+  version: 2,
   trafficFactor: 1.25,
   services: {
     uber: { name: 'Uber', product: 'UberX', base: 40, perKm: 7.5, perMin: 5.5, min: 99 },
-    bolt: { name: 'Bolt', product: 'Bolt', base: 35, perKm: 7.0, perMin: 4.8, min: 85 },
+    bolt: { name: 'Bolt', product: 'Bolt', base: 94.7, perKm: 10.13, perMin: 0.04, min: 95 },
   },
 };
 const LS_KEY = 'taxijamfor:v1';
@@ -145,7 +147,11 @@ const LS_KEY = 'taxijamfor:v1';
 function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(LS_KEY));
-    if (s && s.services) return s;
+    if (s && s.services) {
+      // New default tariffs replace old ones; calibration trips are kept.
+      if ((s.version || 1) < DEFAULTS.version) { s.services = structuredClone(DEFAULTS.services); s.version = DEFAULTS.version; }
+      return s;
+    }
   } catch {}
   return { ...structuredClone(DEFAULTS), calibration: { uber: [], bolt: [] }, recent: [] };
 }
